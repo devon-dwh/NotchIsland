@@ -42,6 +42,7 @@ final class AppUpdaterService: ObservableObject {
     nonisolated static let repoOwner = "devon-dwh"
     nonisolated static let repoName = "NotchIsland"
     nonisolated static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest")!
+    nonisolated static let latestReleaseWebURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases/latest")!
     nonisolated static let releasesPageURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases")!
 
     @Published private(set) var status: AppUpdateStatus = .idle
@@ -515,9 +516,84 @@ final class AppUpdaterService: ObservableObject {
         case failure(String)
     }
 
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Stop at the first 302 redirect so we can read the target `/releases/tag/vX.Y.Z` URL directly.
+            completionHandler(nil)
+        }
+    }
+
     nonisolated private static func fetchLatestRelease() async -> LatestFetchResult {
+        // Primary: fast `HEAD github.com/.../releases/latest` (302 -> `/releases/tag/vX.Y.Z`).
+        // Avoids GitHub API 60/hr rate limits and works even when `api.github.com` times out.
+        if case .success(let info) = await fetchLatestReleaseViaRedirect() {
+            return .success(info)
+        }
+        // Fallback: GitHub Releases REST API
+        return await fetchLatestReleaseViaAPI()
+    }
+
+    nonisolated private static func fetchLatestReleaseViaRedirect() async -> LatestFetchResult {
+        var req = URLRequest(url: latestReleaseWebURL)
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = 8
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("NotchIsland-Updater", forHTTPHeaderField: "User-Agent")
+
+        let delegate = NoRedirectDelegate()
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        do {
+            let (_, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse,
+                  (300...399).contains(http.statusCode),
+                  let location = http.value(forHTTPHeaderField: "Location"),
+                  let htmlURL = URL(string: location, relativeTo: latestReleaseWebURL)?.absoluteURL,
+                  ShellSecurity.isTrustedGitHubReleaseURL(htmlURL) else {
+                return .failure("无法解析最新版本重定向地址")
+            }
+
+            let comps = htmlURL.pathComponents
+            guard let tagIdx = comps.firstIndex(of: "tag"), tagIdx + 1 < comps.count else {
+                return .failure("无法解析最新版本号")
+            }
+            let tagName = comps[tagIdx + 1]
+            let version = normalizeVersion(tagName)
+            guard !version.isEmpty else {
+                return .failure("版本号为空")
+            }
+
+            let baseDownload = "https://github.com/\(repoOwner)/\(repoName)/releases/download/\(tagName)/\(repoName)-\(version).zip"
+            guard let zipURL = URL(string: baseDownload),
+                  let shaURL = URL(string: baseDownload + ".sha256"),
+                  ShellSecurity.isTrustedGitHubReleaseURL(zipURL),
+                  ShellSecurity.isTrustedGitHubReleaseURL(shaURL) else {
+                return .failure("更新下载地址校验失败")
+            }
+
+            return .success(AppReleaseInfo(
+                tagName: tagName,
+                version: version,
+                htmlURL: htmlURL,
+                zipDownloadURL: zipURL,
+                sha256DownloadURL: shaURL,
+                releaseNotes: ""
+            ))
+        } catch {
+            return .failure("网络异常：\(error.localizedDescription)")
+        }
+    }
+
+    nonisolated private static func fetchLatestReleaseViaAPI() async -> LatestFetchResult {
         var req = URLRequest(url: latestReleaseAPI)
-        req.timeoutInterval = 12
+        req.timeoutInterval = 10
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("NotchIsland-Updater", forHTTPHeaderField: "User-Agent")
 

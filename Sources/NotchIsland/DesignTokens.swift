@@ -68,6 +68,15 @@ enum IslandTheme {
         }
     }
 
+    static func color(for thermal: ThermalLevel) -> Color {
+        switch thermal {
+        case .cool: return green
+        case .warm: return amber
+        case .hot: return Color(red: 1.00, green: 0.52, blue: 0.24)
+        case .critical: return red
+        }
+    }
+
     static func color(for quotaPercent: Int) -> Color {
         if quotaPercent >= 50 { return green }
         if quotaPercent >= 20 { return amber }

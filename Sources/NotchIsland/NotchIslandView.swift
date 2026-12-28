@@ -484,6 +484,7 @@ struct NotchIslandView: View {
         case .overview:
             SystemOverviewTabView(
                 metrics: services.metrics,
+                thermal: services.thermal,
                 portMonitor: services.portMonitor,
                 focusTimer: services.focusTimer
             )

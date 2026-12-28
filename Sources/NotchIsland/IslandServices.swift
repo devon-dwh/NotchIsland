@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class IslandServices {
     let metrics = SystemMetricsMonitor()
+    let thermal = ThermalMonitor()
     let clipboard = ClipboardMonitor()
     let fileShelf = FileShelfStore()
     let quickApps = QuickAppsStore()
@@ -51,6 +52,7 @@ final class IslandServices {
         focusTimer.stop()
         agyChat.stopGeneration()
         windowTasks.stop()
+        thermal.stop()
         notes.flushSave()
     }
 }

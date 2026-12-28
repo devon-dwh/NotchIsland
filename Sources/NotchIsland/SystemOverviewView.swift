@@ -1,30 +1,56 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Widescreen System Overview Tab (Left: Memory/CPU/Net/Swap · Right: Top Apps / Ports / Focus Timer)
+// MARK: - Widescreen System Overview Tab (Left: Memory/CPU/Net/Thermal/Swap · Right: Top Apps / Thermal / Ports / Focus Timer)
+enum OverviewRightSubSection: Hashable {
+    case memoryRanking
+    case thermal
+    case ports
+    case timer
+}
+
 struct SystemOverviewTabView: View {
     let metrics: SystemMetricsMonitor
+    let thermal: ThermalMonitor
     let portMonitor: PortMonitor
     let focusTimer: FocusTimerManager
 
+    @State private var selectedRightSection: OverviewRightSubSection = .memoryRanking
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            MemoryAndSwapCardView(metrics: metrics)
-                .frame(width: 222)
-                .frame(maxHeight: .infinity)
+            MemoryAndSwapCardView(
+                metrics: metrics,
+                thermal: thermal,
+                isThermalSelected: selectedRightSection == .thermal,
+                onOpenThermal: {
+                    withAnimation(IslandMotion.tabSwitch) {
+                        selectedRightSection = .thermal
+                    }
+                    thermal.refresh()
+                }
+            )
+            .frame(width: 222)
+            .frame(maxHeight: .infinity)
+
             OverviewRightSectionView(
                 metrics: metrics,
+                thermal: thermal,
                 portMonitor: portMonitor,
-                focusTimer: focusTimer
+                focusTimer: focusTimer,
+                selected: $selectedRightSection
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
 
-// MARK: - Left Column: Memory Ring + Breakdown + CPU/Net/Sparkline + Swap + One-Click Reclaim
+// MARK: - Left Column: Memory Ring + Breakdown + CPU/Net/Thermal/Sparkline + Swap + One-Click Reclaim
 private struct MemoryAndSwapCardView: View {
     @ObservedObject var metrics: SystemMetricsMonitor
+    @ObservedObject var thermal: ThermalMonitor
+    let isThermalSelected: Bool
+    let onOpenThermal: () -> Void
 
     private var pressureColor: Color {
         IslandTheme.color(for: metrics.snapshot.pressure)
@@ -142,6 +168,60 @@ private struct MemoryAndSwapCardView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.white.opacity(0.045))
             )
+
+            // Live Hardware Thermal Strip (click to jump directly to Thermal Monitor)
+            Button(action: onOpenThermal) {
+                let thermalSnap = thermal.snapshot
+                let thermalColor = IslandTheme.color(for: thermalSnap.level)
+                HStack(spacing: 5) {
+                    Image(systemName: "thermometer.medium")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(thermalColor)
+
+                    Text(thermal.formatTemp(thermalSnap.primaryCelsius))
+                        .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.92))
+                        .contentTransition(.numericText())
+                        .animation(.snappy(duration: 0.25), value: thermalSnap.primaryCelsius ?? 0)
+
+                    Text(thermalSnap.level.rawValue)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(thermalColor)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(thermalColor.opacity(0.16)))
+
+                    Spacer(minLength: 0)
+
+                    if let fan = thermalSnap.fans.first, fan.currentRPM > 0 {
+                        Text("\(fan.currentRPM) RPM")
+                            .font(.system(size: 8.5, weight: .medium, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.46))
+                            .lineLimit(1)
+                    } else if let gpu = thermalSnap.zones.first(where: { $0.kind == .gpu }) {
+                        Text("GPU \(thermal.formatCompactTemp(gpu.averageCelsius))")
+                            .font(.system(size: 8.5, weight: .medium, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.46))
+                            .lineLimit(1)
+                    }
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.white.opacity(isThermalSelected ? 0.72 : 0.30))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isThermalSelected ? thermalColor.opacity(0.14) : Color.white.opacity(0.045))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(isThermalSelected ? thermalColor.opacity(0.35) : Color.clear, lineWidth: 0.6)
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .help("查看 CPU / GPU / SSD / 电池温度与风扇转速")
 
             // Swap Row
             VStack(spacing: 5) {
@@ -289,29 +369,25 @@ private struct MemorySparklineView: View {
     }
 }
 
-// MARK: - Right Column: Memory Ranking <-> Port Inspector <-> Focus Timer
+// MARK: - Right Column: Memory Ranking <-> Thermal Monitor <-> Port Inspector <-> Focus Timer
 private struct OverviewRightSectionView: View {
-    enum SubSection: Hashable {
-        case memoryRanking
-        case ports
-        case timer
-    }
-
     @ObservedObject var metrics: SystemMetricsMonitor
+    @ObservedObject var thermal: ThermalMonitor
     @ObservedObject var portMonitor: PortMonitor
     @ObservedObject var focusTimer: FocusTimerManager
-    @State private var selected: SubSection = .memoryRanking
+    @Binding var selected: OverviewRightSubSection
     @Namespace private var subTabNamespace
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                HStack(spacing: 4) {
+            HStack(spacing: 5) {
+                HStack(spacing: 3.5) {
                     subTabPill(
                         id: .memoryRanking,
-                        title: "内存排行",
+                        title: "内存",
                         icon: "flame.fill",
-                        badge: metrics.topApps.isEmpty ? nil : "\(metrics.topApps.count)"
+                        badge: metrics.topApps.isEmpty ? nil : "\(metrics.topApps.count)",
+                        badgeColor: nil
                     ) {
                         withAnimation(IslandMotion.tabSwitch) {
                             selected = .memoryRanking
@@ -320,10 +396,24 @@ private struct OverviewRightSectionView: View {
                     }
 
                     subTabPill(
+                        id: .thermal,
+                        title: "温度",
+                        icon: "thermometer.medium",
+                        badge: thermal.snapshot.primaryCelsius != nil ? thermal.formatCompactTemp(thermal.snapshot.primaryCelsius) : nil,
+                        badgeColor: thermal.snapshot.primaryCelsius != nil ? IslandTheme.color(for: thermal.snapshot.level) : nil
+                    ) {
+                        withAnimation(IslandMotion.tabSwitch) {
+                            selected = .thermal
+                        }
+                        thermal.refresh()
+                    }
+
+                    subTabPill(
                         id: .ports,
                         title: "端口",
                         icon: "network",
-                        badge: portMonitor.ports.isEmpty ? nil : "\(portMonitor.ports.filter(\.isDevLikely).count)"
+                        badge: portMonitor.ports.isEmpty ? nil : "\(portMonitor.ports.filter(\.isDevLikely).count)",
+                        badgeColor: nil
                     ) {
                         withAnimation(IslandMotion.tabSwitch) {
                             selected = .ports
@@ -335,7 +425,8 @@ private struct OverviewRightSectionView: View {
                         id: .timer,
                         title: "专注",
                         icon: "timer",
-                        badge: focusTimer.isActive ? focusTimer.formattedRemaining : nil
+                        badge: focusTimer.isActive ? focusTimer.formattedRemaining : nil,
+                        badgeColor: nil
                     ) {
                         withAnimation(IslandMotion.tabSwitch) {
                             selected = .timer
@@ -343,7 +434,7 @@ private struct OverviewRightSectionView: View {
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 if selected == .memoryRanking {
                     Button(action: { metrics.refreshTopApps() }) {
@@ -355,6 +446,16 @@ private struct OverviewRightSectionView: View {
                     }
                     .buttonStyle(.plain)
                     .help("刷新进程占用")
+                } else if selected == .thermal {
+                    Button(action: { thermal.refresh() }) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("立即刷新硬件温度传感器")
                 }
             }
             .padding(.horizontal, 2)
@@ -362,6 +463,8 @@ private struct OverviewRightSectionView: View {
             switch selected {
             case .memoryRanking:
                 TopAppsMemoryListView(metrics: metrics)
+            case .thermal:
+                ThermalMonitorView(monitor: thermal)
             case .ports:
                 PortMonitorView(monitor: portMonitor)
             case .timer:
@@ -371,22 +474,29 @@ private struct OverviewRightSectionView: View {
         .frame(maxHeight: .infinity)
     }
 
-    private func subTabPill(id: SubSection, title: String, icon: String, badge: String?, action: @escaping () -> Void) -> some View {
+    private func subTabPill(
+        id: OverviewRightSubSection,
+        title: String,
+        icon: String,
+        badge: String?,
+        badgeColor: Color?,
+        action: @escaping () -> Void
+    ) -> some View {
         let active = selected == id
         return Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 3.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                    .font(.system(size: 10, weight: active ? .semibold : .medium))
                 if let badge {
                     Text(badge)
                         .font(.system(size: 9, weight: .semibold, design: .rounded).monospacedDigit())
-                        .opacity(0.75)
+                        .foregroundStyle(badgeColor ?? (active ? Color.white.opacity(0.82) : Color.white.opacity(0.55)))
                 }
             }
             .foregroundStyle(active ? .white : .white.opacity(0.50))
-            .padding(.horizontal, 8.5)
+            .padding(.horizontal, 7.5)
             .padding(.vertical, 3.5)
             .background {
                 if active {

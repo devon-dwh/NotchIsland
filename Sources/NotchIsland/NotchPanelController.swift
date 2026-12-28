@@ -1622,6 +1622,7 @@ final class NotchPanelController: NSObject {
         }
 
         metricsMonitor.setActive(true)
+        services.thermal.setActive(true)
         services.selectionMonitor.refreshTrustStatus()
         services.smoothScroll.refreshTrustStatus()
         agyMonitor.setLiveTranscriptActive(state.activeTab == .agy)
@@ -1680,6 +1681,7 @@ final class NotchPanelController: NSObject {
 
         panel?.ignoresMouseEvents = true
         metricsMonitor.setActive(false)
+        services.thermal.setActive(false)
         agyMonitor.setLiveTranscriptActive(false)
 
         if shouldShowLiveActivity {

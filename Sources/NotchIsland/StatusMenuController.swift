@@ -90,6 +90,7 @@ final class StatusMenuController: NSObject {
         viewModel.activePage = .main
         viewModel.captureFrontmostApp()
         services.metrics.refresh()
+        services.thermal.refresh()
         services.selectionMonitor.refreshTrustStatus()
         services.smoothScroll.refreshTrustStatus()
         viewModel.bump()
@@ -297,6 +298,7 @@ private struct StatusMenuRootView: View {
     let onQuit: () -> Void
 
     @ObservedObject private var metrics: SystemMetricsMonitor
+    @ObservedObject private var thermal: ThermalMonitor
     @ObservedObject private var agyMonitor: AntigravityMonitor
     @ObservedObject private var agyEnv: AgyEnvironmentManager
     @ObservedObject private var updater: AppUpdaterService
@@ -326,6 +328,7 @@ private struct StatusMenuRootView: View {
         self.onDismiss = onDismiss
         self.onQuit = onQuit
         _metrics = ObservedObject(wrappedValue: services.metrics)
+        _thermal = ObservedObject(wrappedValue: services.thermal)
         _agyMonitor = ObservedObject(wrappedValue: services.agyMonitor)
         _agyEnv = ObservedObject(wrappedValue: services.agyEnv)
         _updater = ObservedObject(wrappedValue: services.updater)
@@ -391,13 +394,16 @@ private struct StatusMenuRootView: View {
         let snap = metrics.snapshot
         let memStr = "\(snap.usagePercent)% (\(SystemMetricsMonitor.formatBytes(snap.usedBytes)))"
         let swapStr = SystemMetricsMonitor.formatBytes(snap.swapUsedBytes)
+        let tempPart = thermal.snapshot.primaryCelsius != nil
+            ? " · \(thermal.formatTemp(thermal.snapshot.primaryCelsius))"
+            : ""
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(IslandTheme.color(for: snap.pressure))
                     .frame(width: 6.5, height: 6.5)
-                Text("内存 \(memStr) · CPU \(metrics.cpuUsagePercent)% · Swap \(swapStr)")
+                Text("内存 \(memStr) · CPU \(metrics.cpuUsagePercent)%\(tempPart) · Swap \(swapStr)")
                     .font(.system(size: 10.5, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.82))
                     .lineLimit(1)
